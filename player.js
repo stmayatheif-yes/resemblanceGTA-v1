@@ -6,7 +6,6 @@ export class Player {
         this.scene = scene;
         this.world = world;
         
-        // 預先創建向量，避免每幀 new 新物件導致 GC (記憶體回收) 卡頓
         this._forwardVec = new CANNON.Vec3(0, 0, 1);
         this._forceVec = new CANNON.Vec3();
         
@@ -55,10 +54,10 @@ export class Player {
             mass: 150,
             shape: shape,
             position: new CANNON.Vec3(0, 2, 0),
-            linearDamping: 0.3 // 增加空氣阻力，讓車更容易停下
+            linearDamping: 0.3
         });
         
-        this.body.angularFactor.set(0, 1, 0); // 鎖定翻滾
+        this.body.angularFactor.set(0, 1, 0);
     }
 
     update(input) {
@@ -66,11 +65,9 @@ export class Player {
         const acceleration = input.boost ? 40 : 20;
         const turnSpeed = 2.5;
 
-        // 獲取當前前方向量 (重用物件)
         this.body.vectorToWorldFrame(this._forwardVec, this._forwardVec);
         const currentSpeed = this.body.velocity.dot(this._forwardVec);
 
-        // 1. 油門與煞車
         if (input.y !== 0) {
             if ((input.y > 0 && currentSpeed < maxSpeed) || (input.y < 0 && currentSpeed > -maxSpeed / 2)) {
                 const forceMag = acceleration * input.y * this.body.mass;
@@ -79,7 +76,6 @@ export class Player {
             }
         }
 
-        // 2. 轉向
         const speedFactor = Math.min(Math.abs(currentSpeed) / 10, 1);
         if (Math.abs(currentSpeed) > 0.5) {
             const turnDirection = currentSpeed > 0 ? 1 : -1;
@@ -88,7 +84,6 @@ export class Player {
             this.body.angularVelocity.y *= 0.9;
         }
 
-        // 3. 同步視覺與物理
         this.mesh.position.copy(this.body.position);
         this.mesh.quaternion.copy(this.body.quaternion);
         
