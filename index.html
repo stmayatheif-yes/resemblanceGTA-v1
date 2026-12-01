@@ -3,9 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Web GTA 3D - Physics & Models v0.3</title>
+    <title>Web GTA 3D - Optimized v0.4</title>
     <style>
-        body { margin: 0; overflow: hidden; background-color: #87CEEB; touch-action: none; user-select: none; -webkit-user-select: none; }
+        body { 
+            margin: 0; overflow: hidden; background-color: #87CEEB; 
+            /* 關鍵：徹底禁止瀏覽器預設的觸控手勢 */
+            touch-action: none; 
+            overscroll-behavior: none;
+            user-select: none; -webkit-user-select: none; 
+        }
         #info {
             position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
             color: white; font-family: Arial, sans-serif; font-size: 14px;
@@ -18,16 +24,15 @@
             background: rgba(255, 50, 50, 0.7); border: 3px solid white;
             color: white; font-size: 20px; font-weight: bold;
             display: flex; align-items: center; justify-content: center;
-            z-index: 20; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            z-index: 30; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
         }
-        #boost-btn:active { background: rgba(255, 100, 100, 1); transform: scale(0.95); }
+        #boost-btn.active { background: rgba(255, 100, 100, 1); transform: scale(0.95); }
     </style>
 </head>
 <body>
-    <div id="info">PC: WASD / Shift | 手機: 左搖桿 / 右N2O | 試試看撞擊那些箱子！</div>
+    <div id="info">PC: WASD / Shift | 手機: 左下固定搖桿 / 右下N2O | 箱子在正前方！</div>
     <button id="boost-btn">N2O</button>
 
-    <!-- 引入 Three.js 和 Cannon-es (物理引擎) -->
     <script type="importmap">
         {
             "imports": {
@@ -36,11 +41,7 @@
             }
         }
     </script>
-    
-    <!-- 引入 nipplejs (虛擬搖桿) -->
     <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.1/dist/nipplejs.min.js"></script>
-
-    <!-- 引入我們自己的模組化 JS -->
     <script type="module" src="main.js"></script>
 </body>
 </html>
