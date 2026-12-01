@@ -14,12 +14,12 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
-// 光照 (降低陰影解析度以提升效能)
+// 光照
 scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
 dirLight.position.set(20, 40, 20);
 dirLight.castShadow = true;
-dirLight.shadow.mapSize.width = 1024; // 從 2048 降到 1024
+dirLight.shadow.mapSize.width = 1024;
 dirLight.shadow.mapSize.height = 1024;
 dirLight.shadow.camera.near = 0.5;
 dirLight.shadow.camera.far = 100;
@@ -34,7 +34,6 @@ const world = new CANNON.World();
 world.gravity.set(0, -9.82, 0);
 world.broadphase = new CANNON.NaiveBroadphase();
 
-// 地面
 const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
 groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
 world.addBody(groundBody);
@@ -48,15 +47,15 @@ groundMesh.receiveShadow = true;
 scene.add(groundMesh);
 
 // 3. 生成障碍物 (箱子)
-// 【修正】：將箱子生成在 Z 軸正方向 (玩家車頭朝向)，這樣一出生就能看到！
-const dynamicObjects = []; // 專門追蹤需要物理更新的物件
+// 【終極修正】：在玩家正前方 (Z+) 排成一條龍，左右交錯，絕對看得到！
+const dynamicObjects = [];
 const boxGeo = new THREE.BoxGeometry(3, 3, 3);
-const boxMat = new THREE.MeshStandardMaterial({ color: 0x884422 });
+const boxMat = new THREE.MeshStandardMaterial({ color: 0xff8800 }); // 改成亮橘色更顯眼
 
-for (let i = 0; i < 15; i++) {
+for (let i = 0; i < 10; i++) {
     const boxMesh = new THREE.Mesh(boxGeo, boxMat);
-    // 生成在 X: -20~20, Z: 10~50 (玩家正前方)
-    boxMesh.position.set(Math.random() * 40 - 20, 1.5, Math.random() * 40 + 10); 
+    // Z 從 10 開始，每隔 6 單位放一個。X 在 -4 和 4 之間交錯
+    boxMesh.position.set((i % 2 === 0 ? -4 : 4), 1.5, 10 + i * 6); 
     boxMesh.castShadow = true;
     boxMesh.receiveShadow = true;
     scene.add(boxMesh);
@@ -68,7 +67,6 @@ for (let i = 0; i < 15; i++) {
     boxBody.position.copy(boxMesh.position);
     world.addBody(boxBody);
     
-    // 存入陣列，避免每幀遍歷整個 scene
     dynamicObjects.push({ mesh: boxMesh, body: boxBody });
 }
 
@@ -90,69 +88,127 @@ window.addEventListener('keyup', (e) => {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.boost = false;
 });
 
-// 【修正】：手機搖桿改為「固定位置 (static)」，不再滿螢幕亂跑
+// 手機搖桿
 const joystickZone = document.createElement('div');
 joystickZone.style.cssText = 'position: absolute; bottom: 20px; left: 20px; width: 150px; height: 150px; z-index: 10;';
 document.body.appendChild(joystickZone);
 
 const joystick = nipplejs.create({
-    zone: joystickZone,
-    mode: 'static',       // 固定模式
-    position: { left: '50%', top: '50%' },
-    color: 'white',
-    size: 120,
-    restOpacity: 0.5,     // 待機時半透明，按下去變實心
-    fadeTime: 0
+    zone: joystickZone, mode: 'static', position: { left: '50%', top: '50%' },
+    color: 'white', size: 120, restOpacity: 0.5, fadeTime: 0
 });
+joystick.on('move', (evt, data) => { input.x = data.vector.x; input.y = data.vector.y; });
+joystick.on('end', () => { input.x = 0; input.y = 0; });
 
-joystick.on('move', (evt, data) => { 
-    input.x = data.vector.x; 
-    input.y = data.vector.y; 
-});
-joystick.on('end', () => { 
-    input.x = 0; 
-    input.y = 0; 
-});
-
-// 【修正】：加速鍵增加 touchcancel 處理，防止手指滑出按鈕導致加速卡住
+// 手機 N2O
 const boostBtn = document.getElementById('boost-btn');
-const setBoost = (state) => { 
-    input.boost = state; 
-    boostBtn.classList.toggle('active', state); 
-};
-
+const setBoost = (state) => { input.boost = state; boostBtn.classList.toggle('active', state); };
 boostBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setBoost(true); });
 boostBtn.addEventListener('touchend', (e) => { e.preventDefault(); setBoost(false); });
-boostBtn.addEventListener('touchcancel', (e) => { e.preventDefault(); setBoost(false); }); // 關鍵修正
+boostBtn.addEventListener('touchcancel', (e) => { e.preventDefault(); setBoost(false); });
 boostBtn.addEventListener('mousedown', () => setBoost(true));
 boostBtn.addEventListener('mouseup', () => setBoost(false));
 boostBtn.addEventListener('mouseleave', () => setBoost(false));
 
-// 5. 主迴圈
-const cameraOffset = new THREE.Vector3(0, 8, -15);
+// ==========================================
+// 5. 核心新增：第三人稱自由視角系統
+// ==========================================
+let cameraYawOffset = 0; // 玩家手動滑動產生的水平偏移
+let cameraPitch = 0.3;   // 垂直俯仰角 (微微俯視)
+const cameraDistance = 15; // 相機距離
 
+// --- PC 滑鼠控制 ---
+let isDragging = false;
+let prevMouseX = 0, prevMouseY = 0;
+
+renderer.domElement.addEventListener('mousedown', (e) => {
+    isDragging = true;
+    prevMouseX = e.clientX;
+    prevMouseY = e.clientY;
+});
+window.addEventListener('mouseup', () => isDragging = false);
+window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    const deltaX = e.clientX - prevMouseX;
+    const deltaY = e.clientY - prevMouseY;
+    
+    cameraYawOffset -= deltaX * 0.005;
+    cameraPitch += deltaY * 0.005;
+    // 限制俯仰角，避免翻轉
+    cameraPitch = Math.max(-0.5, Math.min(1.2, cameraPitch)); 
+    
+    prevMouseX = e.clientX;
+    prevMouseY = e.clientY;
+});
+
+// --- 手機觸控控制 (右半邊螢幕) ---
+let touchStartX = 0, touchStartY = 0;
+let isTouchDragging = false;
+
+renderer.domElement.addEventListener('touchstart', (e) => {
+    for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].clientX > window.innerWidth / 2) {
+            isTouchDragging = true;
+            touchStartX = e.touches[i].clientX;
+            touchStartY = e.touches[i].clientY;
+            break;
+        }
+    }
+});
+renderer.domElement.addEventListener('touchmove', (e) => {
+    if (!isTouchDragging) return;
+    for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].clientX > window.innerWidth / 2) {
+            const deltaX = e.touches[i].clientX - touchStartX;
+            const deltaY = e.touches[i].clientY - touchStartY;
+            
+            cameraYawOffset -= deltaX * 0.005;
+            cameraPitch += deltaY * 0.005;
+            cameraPitch = Math.max(-0.5, Math.min(1.2, cameraPitch));
+            
+            touchStartX = e.touches[i].clientX;
+            touchStartY = e.touches[i].clientY;
+            break;
+        }
+    }
+});
+renderer.domElement.addEventListener('touchend', () => isTouchDragging = false);
+
+// ==========================================
+// 6. 主迴圈
+// ==========================================
 function animate() {
     requestAnimationFrame(animate);
 
-    // 物理步長固定為 1/60，不傳入 deltaTime 避免計算量暴增
     world.step(1 / 60); 
-
     player.update(input);
 
-    // 【效能優化】：只更新動態物件陣列，不遍歷整個 scene
     for (let i = 0; i < dynamicObjects.length; i++) {
         const obj = dynamicObjects[i];
         obj.mesh.position.copy(obj.body.position);
         obj.mesh.quaternion.copy(obj.body.quaternion);
     }
 
-    // 相機跟隨
-    const relativeOffset = cameraOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), player.mesh.rotation.y);
-    const targetCameraPos = player.mesh.position.clone().add(relativeOffset);
-    camera.position.lerp(targetCameraPos, 0.1);
-    
-    const lookAtTarget = player.mesh.position.clone().add(new THREE.Vector3(0, 1, 5).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.mesh.rotation.y));
-    camera.lookAt(lookAtTarget);
+    // --- 相機位置計算 (球座標系) ---
+    // 總水平角 = 玩家車頭朝向 + 玩家手動偏移
+    const playerYaw = player.mesh.rotation.y; 
+    const totalYaw = playerYaw + cameraYawOffset;
+
+    // 計算相機相對玩家的 3D 偏移量
+    const offsetX = cameraDistance * Math.cos(cameraPitch) * Math.sin(totalYaw);
+    const offsetY = cameraDistance * Math.sin(cameraPitch);
+    const offsetZ = cameraDistance * Math.cos(cameraPitch) * Math.cos(totalYaw);
+
+    const targetCameraPos = new THREE.Vector3(
+        player.mesh.position.x + offsetX,
+        player.mesh.position.y + offsetY,
+        player.mesh.position.z + offsetZ
+    );
+
+    // 平滑跟隨
+    camera.position.lerp(targetCameraPos, 0.15); 
+    // 相機看著玩家車頂上方一點
+    camera.lookAt(player.mesh.position.x, player.mesh.position.y + 1.5, player.mesh.position.z);
 
     renderer.render(scene, camera);
 }
