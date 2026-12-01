@@ -2,109 +2,198 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <!-- 關鍵：禁止手機端縮放和選取文字 -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Web GTA 3D - Mobile Support v0.2</title>
+    <title>Web GTA 3D - Physics & Low-Poly Car v0.3</title>
     <style>
-        body { 
-            margin: 0; 
-            overflow: hidden; 
-            background-color: #87CEEB; 
-            /* 防止手機觸控時滑動頁面或縮放 */
-            touch-action: none; 
-            user-select: none; 
-            -webkit-user-select: none; 
-        }
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; touch-action: none; user-select: none; -webkit-user-select: none; }
         #info {
             position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
             color: white; font-family: Arial, sans-serif; font-size: 14px;
             background: rgba(0,0,0,0.6); padding: 8px 15px; border-radius: 20px;
-            text-align: center; z-index: 20; pointer-events: none; /* 讓點擊穿透 */
+            text-align: center; z-index: 20; pointer-events: none;
         }
-        /* 手機端右下角的加速按鈕 */
         #boost-btn {
             position: absolute; bottom: 40px; right: 40px;
             width: 80px; height: 80px; border-radius: 50%;
             background: rgba(255, 50, 50, 0.7); border: 3px solid white;
             color: white; font-size: 20px; font-weight: bold;
             display: flex; align-items: center; justify-content: center;
-            z-index: 20; cursor: pointer;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            z-index: 20; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.3);
         }
         #boost-btn:active { background: rgba(255, 100, 100, 1); transform: scale(0.95); }
-        
-        /* 隱藏PC端的按鈕，只在觸控設備顯示 (可選，這裡為了簡單直接顯示) */
-        @media (hover: hover) and (pointer: fine) {
-            /* 如果是滑鼠設備，可以把按鈕變小或隱藏，這裡我們保持顯示以便測試 */
-        }
     </style>
 </head>
 <body>
-    <div id="info">PC: WASD移動 / Shift加速 | 手機: 左側搖桿 / 右側N2O加速</div>
-    
-    <!-- 手機端加速按鈕 -->
+    <div id="info">PC: WASD / Shift | 手機: 左搖桿 / 右N2O</div>
     <button id="boost-btn">N2O</button>
 
-    <!-- 引入 Three.js -->
     <script type="importmap">
         {
             "imports": {
-                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "cannon-es": "https://unpkg.com/cannon-es@0.20.0/dist/cannon-es.js"
             }
         }
     </script>
-    
-    <!-- 引入 nipplejs (虛擬搖桿庫) -->
     <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10.1/dist/nipplejs.min.js"></script>
 
     <script type="module">
         import * as THREE from 'three';
+        import * as CANNON from 'cannon-es';
 
-        // 1. 基礎場景設置 (與之前相同)
+        // ==========================================
+        // 1. 基礎場景與物理世界初始化
+        // ==========================================
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x87CEEB);
-        scene.fog = new THREE.Fog(0x87CEEB, 30, 150);
+        scene.fog = new THREE.Fog(0x87CEEB, 50, 200);
 
         const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
         const renderer = new THREE.WebGLRenderer({ antialias: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         document.body.appendChild(renderer.domElement);
 
-        // 2. 光照系統
+        // 光照
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
         scene.add(ambientLight);
-        const dirLight = new THREE.DirectionalLight(0xffffff, 1);
-        dirLight.position.set(10, 20, 10);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(50, 100, 50);
         dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.left = -50; dirLight.shadow.camera.right = 50;
+        dirLight.shadow.camera.top = 50; dirLight.shadow.camera.bottom = -50;
         scene.add(dirLight);
 
-        // 3. 建立地圖
-        const groundGeometry = new THREE.PlaneGeometry(300, 300);
-        const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x3a5f3a });
-        const ground = new THREE.Mesh(groundGeometry, groundMaterial);
-        ground.rotation.x = -Math.PI / 2;
-        ground.receiveShadow = true;
-        scene.add(ground);
+        // 物理世界
+        const world = new CANNON.World({
+            gravity: new CANNON.Vec3(0, -9.82, 0) // 真實重力
+        });
+        world.broadphase = new CANNON.SAPBroadphase(world);
+        world.defaultContactMaterial.friction = 0.5;
 
-        // 4. 建立主角 (紅色方塊)
-        const playerGeometry = new THREE.BoxGeometry(2, 1, 4);
-        const playerMaterial = new THREE.MeshStandardMaterial({ color: 0xff0000 });
-        const player = new THREE.Mesh(playerGeometry, playerMaterial);
-        player.position.y = 0.5;
-        player.castShadow = true;
-        scene.add(player);
+        // 地面 (視覺 + 物理)
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0x3a5f3a });
+        const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), groundMat);
+        groundMesh.rotation.x = -Math.PI / 2;
+        groundMesh.receiveShadow = true;
+        scene.add(groundMesh);
+
+        const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
+        groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+        world.addBody(groundBody);
+
+        // 加點障礙物 (建築物) 讓你可以撞
+        for (let i = 0; i < 20; i++) {
+            const size = 5 + Math.random() * 10;
+            const height = 5 + Math.random() * 20;
+            const x = (Math.random() - 0.5) * 200;
+            const z = (Math.random() - 0.5) * 200;
+            
+            // 視覺
+            const boxGeo = new THREE.BoxGeometry(size, height, size);
+            const boxMat = new THREE.MeshStandardMaterial({ color: Math.random() * 0xffffff });
+            const boxMesh = new THREE.Mesh(boxGeo, boxMat);
+            boxMesh.position.set(x, height / 2, z);
+            boxMesh.castShadow = true; boxMesh.receiveShadow = true;
+            scene.add(boxMesh);
+            // 物理
+            const boxBody = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(size/2, height/2, size/2)) });
+            boxBody.position.set(x, height / 2, z);
+            world.addBody(boxBody);
+        }
 
         // ==========================================
-        // 5. 核心改動：統一的輸入系統 (Input System)
+        // 2. 建立 Low-Poly 跑車 (視覺)
         // ==========================================
-        const input = {
-            x: 0,      // 左右轉向 (-1 到 1)
-            y: 0,      // 油門/煞車 (-1 到 1)
-            boost: false // 加速
+        const carGroup = new THREE.Group();
+        scene.add(carGroup);
+
+        // 車身 (底盤 + 駕駛艙)
+        const chassisMat = new THREE.MeshStandardMaterial({ color: 0xff0000 }); // 紅色車身
+        const chassisMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 0.8, 4), chassisMat);
+        chassisMesh.position.y = 0.4;
+        chassisMesh.castShadow = true;
+        carGroup.add(chassisMesh);
+
+        const cabinMesh = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.8, 2), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+        cabinMesh.position.set(0, 1.2, -0.2);
+        cabinMesh.castShadow = true;
+        carGroup.add(cabinMesh);
+
+        // 車輪 (4個獨立的圓柱體)
+        const wheelMeshes = [];
+        const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.3, 16);
+        wheelGeo.rotateZ(Math.PI / 2); // 讓圓柱體橫過來
+        const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+
+        for (let i = 0; i < 4; i++) {
+            const wheelMesh = new THREE.Mesh(wheelGeo, wheelMat);
+            wheelMesh.castShadow = true;
+            carGroup.add(wheelMesh);
+            wheelMeshes.push(wheelMesh);
+        }
+
+        // ==========================================
+        // 3. 建立車輛物理 (Cannon-es RaycastVehicle)
+        // ==========================================
+        const chassisShape = new CANNON.Box(new CANNON.Vec3(1, 0.4, 2)); // 半徑
+        const chassisBody = new CANNON.Body({ mass: 150 }); // 車重 150kg
+        chassisBody.addShape(chassisShape);
+        chassisBody.position.set(0, 2, 0); // 初始高度
+        chassisBody.angularDamping = 0.5; // 減少車身在空中的無意義旋轉
+        
+        const vehicle = new CANNON.RaycasterVehicle(new CANNON.RaycastVehicleOptions({
+            chassisBody: chassisBody
+        }));
+
+        // 懸掛與車輪參數
+        const wheelOptions = {
+            radius: 0.4,
+            directionLocal: new CANNON.Vec3(0, -1, 0),
+            suspensionStiffness: 30,       // 懸掛硬度 (越高越像跑車，越低越像越野車)
+            dampingRelaxation: 2.3,
+            dampingCompression: 4.4,
+            maxSuspensionForce: 100000,
+            rollInfluence: 0.01,           // 防翻車關鍵參數 (越低越不容易翻車)
+            axleLocal: new CANNON.Vec3(-1, 0, 0),
+            chassisConnectionPointLocal: new CANNON.Vec3(1, 0, 1), // 預設，下面會覆蓋
+            maxSuspensionTravel: 0.3,
+            frictionSlip: 1000             // 輪胎抓地力
         };
 
-        // --- PC 鍵盤控制 ---
+        // 添加 4 個車輪 (前左, 前右, 後左, 後右)
+        const wheelPositions = [
+            new CANNON.Vec3(-1.1, 0, 1.5),  // 前左
+            new CANNON.Vec3(1.1, 0, 1.5),   // 前右
+            new CANNON.Vec3(-1.1, 0, -1.5), // 後左
+            new CANNON.Vec3(1.1, 0, -1.5)   // 後右
+        ];
+
+        wheelPositions.forEach((pos, i) => {
+            wheelOptions.chassisConnectionPointLocal = pos;
+            vehicle.addWheel(wheelOptions);
+        });
+
+        vehicle.addToWorld(world);
+
+        // 物理車輪的 Body (用於獲取旋轉狀態)
+        const wheelBodies = [];
+        vehicle.wheelInfos.forEach((wheel) => {
+            const cylinderShape = new CANNON.Cylinder(wheel.radius, wheel.radius, 0.3, 16);
+            const wheelBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: 0 });
+            wheelBody.addShape(cylinderShape);
+            wheelBodies.push(wheelBody);
+            world.addBody(wheelBody);
+        });
+
+        // ==========================================
+        // 4. 輸入系統 (與上一版相同)
+        // ==========================================
+        const input = { x: 0, y: 0, boost: false };
+
         window.addEventListener('keydown', (e) => {
             if (e.code === 'KeyW') input.y = 1;
             if (e.code === 'KeyS') input.y = -1;
@@ -118,91 +207,93 @@
             if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.boost = false;
         });
 
-        // --- 手機端虛擬搖桿控制 ---
-        // 創建一個隱形的區域在螢幕左下半部，專門用來生成搖桿
         const joystickZone = document.createElement('div');
         joystickZone.style.cssText = 'position: absolute; bottom: 0; left: 0; width: 50%; height: 60%; z-index: 10;';
         document.body.appendChild(joystickZone);
+        const joystick = nipplejs.create({ zone: joystickZone, color: 'white', size: 120, dynamicPage: true, fadeTime: 0 });
+        joystick.on('move', (evt, data) => { input.x = data.vector.x; input.y = data.vector.y; });
+        joystick.on('end', () => { input.x = 0; input.y = 0; });
 
-        const joystick = nipplejs.create({
-            zone: joystickZone,
-            color: 'white',
-            size: 120,
-            dynamicPage: true,
-            fadeTime: 0
-        });
-
-        joystick.on('move', (evt, data) => {
-            // data.vector.x 和 y 的範圍是 -1 到 1
-            input.x = data.vector.x; // 左右轉
-            input.y = data.vector.y; // 前後油門
-        });
-
-        joystick.on('end', () => {
-            input.x = 0;
-            input.y = 0;
-        });
-
-        // --- 手機端加速按鈕 ---
         const boostBtn = document.getElementById('boost-btn');
         boostBtn.addEventListener('touchstart', (e) => { e.preventDefault(); input.boost = true; });
         boostBtn.addEventListener('touchend', (e) => { e.preventDefault(); input.boost = false; });
-        // 為了方便PC測試，也綁定滑鼠點擊
         boostBtn.addEventListener('mousedown', () => input.boost = true);
         boostBtn.addEventListener('mouseup', () => input.boost = false);
 
         // ==========================================
-        // 6. 物理與遊戲主迴圈 (使用統一的 input)
+        // 5. 遊戲主迴圈 (物理同步與相機)
         // ==========================================
-        let playerSpeed = 0;
-        let playerRotation = 0;
-        
-        const baseMaxSpeed = 0.5;
-        const boostMaxSpeed = 1.0;
-        const acceleration = 0.02;
-        const friction = 0.03;
-        const turnSpeed = 0.05;
+        const maxForce = 1500;      // 普通最大引擎力
+        const boostForce = 3000;    // N2O 引擎力
+        const maxSteerVal = 0.5;    // 最大轉向角度 (弧度)
+        const brakeForce = 50;
 
-        const cameraOffset = new THREE.Vector3(0, 6, -12);
+        let currentSpeed = 0; // 用於計算動態轉向
+        const clock = new THREE.Clock();
+        const cameraOffset = new THREE.Vector3(0, 5, -12);
+        const tempVec = new CANNON.Vec3();
+        const tempQuat = new CANNON.Quaternion();
 
         function animate() {
             requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 1/30); // 限制最大 dt 防止物理爆炸
 
-            // 計算當前最大速度
-            const currentMaxSpeed = input.boost ? boostMaxSpeed : baseMaxSpeed;
-            const currentAcc = input.boost ? acceleration * 2 : acceleration;
+            // --- 1. 處理物理輸入 ---
+            currentSpeed = chassisBody.velocity.length(); // 獲取當前物理速度
+            
+            // 動態轉向：速度越快，轉向角度越小 (防止高速翻車)
+            const dynamicSteer = maxSteerVal * (1 - Math.min(currentSpeed / 30, 0.8)); 
+            const steerValue = input.x * dynamicSteer;
+            
+            // 引擎力 (後輪驅動：索引 2 和 3 是後輪)
+            const force = input.y * (input.boost ? boostForce : maxForce);
+            vehicle.applyEngineForce(force, 2);
+            vehicle.applyEngineForce(force, 3);
 
-            // 1. 油門與煞車 (基於 input.y)
-            if (input.y > 0) {
-                playerSpeed = Math.min(playerSpeed + currentAcc, currentMaxSpeed);
-            } else if (input.y < 0) {
-                playerSpeed = Math.max(playerSpeed - currentAcc, -currentMaxSpeed / 2);
-            } else {
-                // 沒有油門時，施加摩擦力
-                if (playerSpeed > 0) playerSpeed = Math.max(playerSpeed - friction, 0);
-                if (playerSpeed < 0) playerSpeed = Math.min(playerSpeed + friction, 0);
+            // 煞車 (如果沒按油門，或者速度很慢時按反方向)
+            const brake = (input.y === 0) ? brakeForce : 0;
+            vehicle.setBrake(brake, 0);
+            vehicle.setBrake(brake, 1);
+            vehicle.setBrake(brake, 2);
+            vehicle.setBrake(brake, 3);
+
+            // 轉向 (前輪：索引 0 和 1)
+            vehicle.setSteeringValue(steerValue, 0);
+            vehicle.setSteeringValue(steerValue, 1);
+
+            // --- 2. 步進物理世界 ---
+            world.step(1/60, dt, 3);
+
+            // --- 3. 同步視覺與物理 ---
+            // 同步車身
+            carGroup.position.copy(chassisBody.position);
+            carGroup.quaternion.copy(chassisBody.quaternion);
+
+            // 同步車輪
+            for (let i = 0; i < vehicle.wheelInfos.length; i++) {
+                vehicle.updateWheelTransform(i);
+                const t = vehicle.wheelInfos[i].worldTransform;
+                wheelMeshes[i].position.copy(t.position);
+                wheelMeshes[i].quaternion.copy(t.quaternion);
             }
 
-            // 2. 轉向 (基於 input.x)
-            // 只有當車在移動時，轉向才有效。速度越快，轉向半徑越大(這裡簡化為固定轉速，但乘以速度比例)
-            const turnFactor = Math.min(Math.abs(playerSpeed) / baseMaxSpeed, 1); 
-            playerRotation -= input.x * turnSpeed * turnFactor * Math.sign(playerSpeed);
-
-            // 3. 套用移動與旋轉
-            player.rotation.y = playerRotation;
-            player.position.x += Math.sin(playerRotation) * playerSpeed;
-            player.position.z += Math.cos(playerRotation) * playerSpeed;
-
-            // 4. 相機跟隨
-            const relativeOffset = cameraOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), playerRotation);
-            const targetCameraPos = player.position.clone().add(relativeOffset);
+            // --- 4. 相機跟隨 ---
+            // 計算相機目標位置 (基於車身當前旋轉)
+            const carQuat = new THREE.Quaternion().copy(chassisBody.quaternion);
+            const relativeOffset = cameraOffset.clone().applyQuaternion(carQuat);
+            const targetCameraPos = new THREE.Vector3().copy(chassisBody.position).add(relativeOffset);
+            
+            // 平滑移動相機
             camera.position.lerp(targetCameraPos, 0.1);
-            camera.lookAt(player.position);
+            
+            // 相機看著車身 (稍微看高一點，避免看到車尾箱)
+            const lookAtTarget = new THREE.Vector3().copy(chassisBody.position);
+            lookAtTarget.y += 1; 
+            camera.lookAt(lookAtTarget);
 
             renderer.render(scene, camera);
         }
 
-        // 處理視窗縮放
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
